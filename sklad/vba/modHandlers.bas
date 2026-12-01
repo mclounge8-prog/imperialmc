@@ -28,6 +28,11 @@ Private Const MSG_TITLE As String = "Складской учет"
 
 ' ---------------------------------------------------------------- язык ввода
 
+' Проверочная процедура: скрипт сборки вызывает ее, чтобы убедиться, что код загрузился без искажений.
+Public Function Ping() As String
+    Ping = "OK"
+End Function
+
 ' Включает русскую раскладку, когда пользователь попадает в поле ввода.
 Public Function RussianKeyboard() As Boolean
     On Error Resume Next

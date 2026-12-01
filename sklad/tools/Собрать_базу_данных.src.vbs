@@ -95,54 +95,144 @@ Function TempModuleFile(moduleName, source, charset)
     TempModuleFile = tempFile
 End Function
 
-' Загружает модуль из файла .bas. Пробуем три способа по очереди:
-' загрузка Access в Юникоде, загрузка в кодировке Windows-1251 и вставка текста через редактор VBA.
-Function ImportModule(moduleName)
-    Dim source, tempFile, code, comp, clean, charsets, c, i
+' Загружает один модуль из файла .bas указанным способом.
+' Способы: "windows-1251" и "unicode" - загрузка средствами Access, "vbe" - вставка текста через редактор VBA.
+Function ImportModuleBy(moduleName, mode)
+    Dim source, tempFile, comp, clean, code, i
 
-    ImportModule = False
-    lastImportError = ""
+    ImportModuleBy = False
     source = ReadUtf8(vbaDir & moduleName & ".bas")
 
-    charsets = Array("unicode", "windows-1251")
-    For Each c In charsets
+    If mode = "vbe" Then
+        clean = ""
+        code = Split(source, vbLf)
+        For i = 0 To UBound(code)
+            If Left(code(i), 9) <> "Attribute" Then clean = clean & Replace(code(i), vbCr, "") & vbCrLf
+        Next
         On Error Resume Next
         Err.Clear
-        tempFile = TempModuleFile(moduleName, source, c)
+        Set comp = app.VBE.ActiveVBProject.VBComponents.Add(1)
+        If Err.Number = 0 Then
+            comp.Name = moduleName
+            comp.CodeModule.AddFromString clean
+        End If
+        If Err.Number <> 0 Then
+            lastImportError = lastImportError & "Редактор VBA: " & Err.Number & " " & Err.Description & vbCrLf
+            LogLine "Модуль " & moduleName & ", редактор VBA: " & Err.Number & " " & Err.Description
+            Err.Clear
+        End If
+        On Error GoTo 0
+    Else
+        On Error Resume Next
+        Err.Clear
+        tempFile = TempModuleFile(moduleName, source, mode)
         app.LoadFromText acModule, moduleName, tempFile
         If Err.Number <> 0 Then
-            lastImportError = lastImportError & "LoadFromText (" & c & "): " & Err.Number & " " & Err.Description & vbCrLf
-            LogLine "Модуль " & moduleName & ", LoadFromText " & c & ": " & Err.Number & " " & Err.Description
+            lastImportError = lastImportError & "LoadFromText (" & mode & "): " & Err.Number & " " & Err.Description & vbCrLf
+            LogLine "Модуль " & moduleName & ", LoadFromText " & mode & ": " & Err.Number & " " & Err.Description
             Err.Clear
         End If
         If fso.FileExists(tempFile) Then fso.DeleteFile tempFile
         On Error GoTo 0
-        If ModuleExists(moduleName) Then
-            ImportModule = True
-            Exit Function
-        End If
-    Next
-
-    ' запасной способ: вставка текста через редактор VBA (нужно разрешить доступ к объектной модели VBA)
-    clean = ""
-    code = Split(source, vbLf)
-    For i = 0 To UBound(code)
-        If Left(code(i), 9) <> "Attribute" Then clean = clean & Replace(code(i), vbCr, "") & vbCrLf
-    Next
-    On Error Resume Next
-    Err.Clear
-    Set comp = app.VBE.ActiveVBProject.VBComponents.Add(1)
-    If Err.Number = 0 Then
-        comp.Name = moduleName
-        comp.CodeModule.AddFromString clean
     End If
+
+    If ModuleExists(moduleName) Then ImportModuleBy = True
+End Function
+
+' Удаляет модуль из базы (нужно, чтобы попробовать другой способ загрузки).
+Sub RemoveModule(moduleName)
+    On Error Resume Next
+    app.DoCmd.Close 5, moduleName, 2
+    Err.Clear
+    app.DoCmd.DeleteObject 5, moduleName
     If Err.Number <> 0 Then
-        lastImportError = lastImportError & "Редактор VBA: " & Err.Number & " " & Err.Description & vbCrLf
-        LogLine "Модуль " & moduleName & ", редактор VBA: " & Err.Number & " " & Err.Description
+        LogLine "Не удалось удалить модуль " & moduleName & ": " & Err.Number & " " & Err.Description
         Err.Clear
     End If
     On Error GoTo 0
-    If ModuleExists(moduleName) Then ImportModule = True
+End Sub
+
+' Проверка, что модули загрузились без искажений: процедура Ping из modHandlers должна выполниться.
+Function ModulesWork()
+    Dim answer
+    ModulesWork = False
+    On Error Resume Next
+    app.RunCommand 126
+    If Err.Number <> 0 Then
+        LogLine "Компиляция: " & Err.Number & " " & Err.Description
+        Err.Clear
+    End If
+    answer = app.Run("Ping")
+    If Err.Number <> 0 Then
+        LogLine "Проверочный вызов Ping: " & Err.Number & " " & Err.Description
+        Err.Clear
+    ElseIf answer = "OK" Then
+        ModulesWork = True
+    End If
+    On Error GoTo 0
+End Function
+
+' Находит строку, на которой Access останавливает компиляцию, и записывает ее в журнал.
+' Access сам покажет окно с ошибкой компиляции - его нужно закрыть кнопкой OK.
+Function DiagnoseCompile()
+    Dim ctl, pane, sl, sc, el, ec, text, modName
+    DiagnoseCompile = ""
+    On Error Resume Next
+    app.VBE.MainWindow.Visible = True
+    Set ctl = app.VBE.CommandBars.FindControl(1, 578)
+    If ctl Is Nothing Then
+        DiagnoseCompile = "не удалось получить доступ к редактору VBA"
+        Err.Clear
+        Exit Function
+    End If
+    ctl.Execute
+    Err.Clear
+    Set pane = app.VBE.ActiveCodePane
+    If pane Is Nothing Then
+        DiagnoseCompile = "ошибка компиляции не найдена (или нет доступа к редактору VBA)"
+        Err.Clear
+        Exit Function
+    End If
+    pane.GetSelection sl, sc, el, ec
+    modName = pane.CodeModule.Name
+    text = pane.CodeModule.Lines(sl, 1)
+    DiagnoseCompile = "модуль " & modName & ", строка " & sl & ": " & Trim(text)
+    Err.Clear
+    On Error GoTo 0
+End Function
+
+' Загружает оба модуля. Способы пробуем по очереди; после каждого проверяем, что код работает.
+Function ImportAllModules()
+    Dim modes, mode, ok1, ok2, where
+
+    ImportAllModules = False
+    lastImportError = ""
+    modes = Array("windows-1251", "unicode", "vbe")
+    For Each mode In modes
+        LogLine "Загрузка модулей способом: " & mode
+        ok1 = ImportModuleBy("modHandlers", mode)
+        ok2 = ImportModuleBy("modBuild", mode)
+        If ok1 And ok2 Then
+            If ModulesWork() Then
+                LogLine "Модули загружены и работают (способ " & mode & ")"
+                ImportAllModules = True
+                Exit Function
+            End If
+            LogLine "Модули загрузились, но не работают (способ " & mode & ")"
+        End If
+        RemoveModule "modHandlers"
+        RemoveModule "modBuild"
+    Next
+
+    ' ничего не сработало: загружаем код еще раз и просим Access показать место ошибки
+    ImportModuleBy "modHandlers", "windows-1251"
+    ImportModuleBy "modBuild", "windows-1251"
+    MsgBox "Код загружен, но Access не может его откомпилировать." & vbCrLf & _
+           "Сейчас Access покажет сообщение об ошибке компиляции. Нажмите в нем OK - скрипт запишет, где ошибка.", _
+           vbExclamation, MSG_TITLE
+    where = DiagnoseCompile()
+    lastImportError = lastImportError & "Место ошибки: " & where & vbCrLf
+    LogLine "Место ошибки компиляции: " & where
 End Function
 
 ' Добавляет папку с базой в список надежных расположений Access, чтобы не появлялось
@@ -234,21 +324,15 @@ End If
 On Error GoTo 0
 LogLine "База открыта в Access, версия " & app.Version
 
-If Not ImportModule("modHandlers") Then
-    ShowFailure "загрузка модуля modHandlers" & vbCrLf & lastImportError & vbCrLf & _
-        "Если в тексте ошибки есть слова про доступ к объектной модели VBA: в Access откройте " & _
-        "Файл - Параметры - Центр управления безопасностью - Параметры центра управления безопасностью - " & _
-        "Параметры макросов, включите 'Доверять доступ к объектной модели проектов VBA' и запустите скрипт снова.", 0, "см. выше"
-    app.Quit
+If Not ImportAllModules() Then
+    ShowFailure "загрузка модулей с программным кодом" & vbCrLf & lastImportError & vbCrLf & _
+        "Код загрузился, но Access не смог его откомпилировать. Откройте Склад.accdb, нажмите Alt+F11, " & _
+        "затем Отладка - Компилировать. Access подсветит строку с ошибкой - сделайте ее снимок. " & _
+        "Если в тексте выше есть слова про объектную модель VBA, включите в Центре управления безопасностью " & _
+        "параметр 'Доверять доступ к объектной модели проектов VBA'.", 0, "см. выше"
+    app.Visible = True
     WScript.Quit 1
 End If
-LogLine "Модуль modHandlers загружен"
-If Not ImportModule("modBuild") Then
-    ShowFailure "загрузка модуля modBuild" & vbCrLf & lastImportError, 0, "см. выше"
-    app.Quit
-    WScript.Quit 1
-End If
-LogLine "Модуль modBuild загружен"
 
 On Error Resume Next
 app.RunCommand 126
