@@ -16,7 +16,7 @@ Const MSG_TITLE = "Сборка базы данных Складской уче�
 
 Dim fso, shell, folder
 Dim templatePath, targetPath, logPath, sqlDir, resDir, vbaDir
-Dim app, answer, result
+Dim app, answer, result, lastImportError
 
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set shell = CreateObject("WScript.Shell")
@@ -51,40 +51,98 @@ Sub WriteText(path, text, charset)
     st.Close
 End Sub
 
-' Загружает модуль из файла .bas. Сначала пробуем встроенную загрузку Access,
-' если не вышло - вставляем код через редактор VBA.
-Function ImportModule(moduleName)
-    Dim source, tempFile, code, comp, lines, i, clean
-
-    ImportModule = False
-    source = ReadUtf8(vbaDir & moduleName & ".bas")
-    tempFile = fso.GetSpecialFolder(2) & "\" & moduleName & ".bas"
-
+' Записывает последний шаг и ошибку в журнал, чтобы было понятно, где остановилось.
+Sub LogLine(text)
+    Dim ts
     On Error Resume Next
-    WriteText tempFile, source, "unicode"
-    Err.Clear
-    app.LoadFromText acModule, moduleName, tempFile
-    If Err.Number = 0 Then
-        ImportModule = True
-        fso.DeleteFile tempFile
-        Exit Function
-    End If
-    Err.Clear
+    Set ts = fso.OpenTextFile(logPath, 8, True)
+    ts.WriteLine Now & "  " & text
+    ts.Close
+    On Error GoTo 0
+End Sub
 
-    ' запасной способ: вставка текста через редактор VBA (нужно разрешить доступ к объектной модели VBA)
+' Показывает окно с номером и текстом ошибки и названием шага, на котором она случилась.
+Sub ShowFailure(stage, num, desc)
+    LogLine "ОШИБКА на шаге: " & stage & " | код " & num & " | " & desc
+    MsgBox "Ошибка на шаге: " & stage & vbCrLf & vbCrLf & _
+           "Код ошибки: " & num & vbCrLf & _
+           "Описание: " & desc & vbCrLf & vbCrLf & _
+           "Сделайте снимок этого окна и пришлите его. Подробности лежат в файле " & logPath, _
+           vbCritical, MSG_TITLE
+End Sub
+
+Function ModuleExists(moduleName)
+    Dim m
+    ModuleExists = False
+    On Error Resume Next
+    For Each m In app.CurrentProject.AllModules
+        If m.Name = moduleName Then ModuleExists = True
+    Next
+    Err.Clear
+    On Error GoTo 0
+End Function
+
+' Пишет текст модуля во временный файл в нужной кодировке, без строки Attribute.
+Function TempModuleFile(moduleName, source, charset)
+    Dim lines, i, clean, tempFile
     lines = Split(source, vbLf)
     clean = ""
     For i = 0 To UBound(lines)
         If Left(lines(i), 9) <> "Attribute" Then clean = clean & Replace(lines(i), vbCr, "") & vbCrLf
     Next
-    Set comp = app.VBE.ActiveVBProject.VBComponents.Add(1)
-    comp.Name = moduleName
-    comp.CodeModule.DeleteLines 1, comp.CodeModule.CountOfLines
-    comp.CodeModule.AddFromString clean
-    If Err.Number = 0 Then ImportModule = True
+    tempFile = fso.GetSpecialFolder(2) & "\" & moduleName & ".bas"
+    WriteText tempFile, clean, charset
+    TempModuleFile = tempFile
+End Function
+
+' Загружает модуль из файла .bas. Пробуем три способа по очереди:
+' загрузка Access в Юникоде, загрузка в кодировке Windows-1251 и вставка текста через редактор VBA.
+Function ImportModule(moduleName)
+    Dim source, tempFile, code, comp, clean, charsets, c, i
+
+    ImportModule = False
+    lastImportError = ""
+    source = ReadUtf8(vbaDir & moduleName & ".bas")
+
+    charsets = Array("unicode", "windows-1251")
+    For Each c In charsets
+        On Error Resume Next
+        Err.Clear
+        tempFile = TempModuleFile(moduleName, source, c)
+        app.LoadFromText acModule, moduleName, tempFile
+        If Err.Number <> 0 Then
+            lastImportError = lastImportError & "LoadFromText (" & c & "): " & Err.Number & " " & Err.Description & vbCrLf
+            LogLine "Модуль " & moduleName & ", LoadFromText " & c & ": " & Err.Number & " " & Err.Description
+            Err.Clear
+        End If
+        If fso.FileExists(tempFile) Then fso.DeleteFile tempFile
+        On Error GoTo 0
+        If ModuleExists(moduleName) Then
+            ImportModule = True
+            Exit Function
+        End If
+    Next
+
+    ' запасной способ: вставка текста через редактор VBA (нужно разрешить доступ к объектной модели VBA)
+    clean = ""
+    code = Split(source, vbLf)
+    For i = 0 To UBound(code)
+        If Left(code(i), 9) <> "Attribute" Then clean = clean & Replace(code(i), vbCr, "") & vbCrLf
+    Next
+    On Error Resume Next
     Err.Clear
+    Set comp = app.VBE.ActiveVBProject.VBComponents.Add(1)
+    If Err.Number = 0 Then
+        comp.Name = moduleName
+        comp.CodeModule.AddFromString clean
+    End If
+    If Err.Number <> 0 Then
+        lastImportError = lastImportError & "Редактор VBA: " & Err.Number & " " & Err.Description & vbCrLf
+        LogLine "Модуль " & moduleName & ", редактор VBA: " & Err.Number & " " & Err.Description
+        Err.Clear
+    End If
     On Error GoTo 0
-    If fso.FileExists(tempFile) Then fso.DeleteFile tempFile
+    If ModuleExists(moduleName) Then ImportModule = True
 End Function
 
 ' Добавляет папку с базой в список надежных расположений Access, чтобы не появлялось
@@ -145,44 +203,64 @@ answer = MsgBox("Добавить эту папку в надежные расп
                 vbQuestion + vbYesNo, MSG_TITLE)
 If answer = vbYes Then TrustThisFolder folder
 
-fso.CopyFile templatePath, targetPath, True
-fso.GetFile(targetPath).Attributes = 0
+If fso.FileExists(logPath) Then fso.DeleteFile logPath, True
+LogLine "Начало сборки. Папка: " & folder
 
 On Error Resume Next
+fso.CopyFile templatePath, targetPath, True
+If Err.Number <> 0 Then
+    ShowFailure "копирование заготовки в Склад.accdb (папка только для чтения, путь слишком длинный или файл занят)", Err.Number, Err.Description
+    WScript.Quit 1
+End If
+fso.GetFile(targetPath).Attributes = 0
+Err.Clear
+
 Set app = CreateObject("Access.Application")
 If Err.Number <> 0 Then
-    MsgBox "Не удалось запустить Microsoft Access. Проверьте, что он установлен.", vbCritical, MSG_TITLE
+    ShowFailure "запуск Microsoft Access (он не установлен или установлен не полностью)", Err.Number, Err.Description
+    WScript.Quit 1
+End If
+
+app.AutomationSecurity = 1
+Err.Clear
+app.Visible = True
+Err.Clear
+app.OpenCurrentDatabase targetPath
+If Err.Number <> 0 Then
+    ShowFailure "открытие Склад.accdb в Access", Err.Number, Err.Description
+    app.Quit
     WScript.Quit 1
 End If
 On Error GoTo 0
-
-If fso.FileExists(logPath) Then fso.DeleteFile logPath, True
-
-app.AutomationSecurity = 1
-app.Visible = True
-app.OpenCurrentDatabase targetPath
+LogLine "База открыта в Access, версия " & app.Version
 
 If Not ImportModule("modHandlers") Then
-    MsgBox "Не удалось загрузить модуль modHandlers." & vbCrLf & _
-           "Откройте Access: Файл - Параметры - Центр управления безопасностью - Параметры макросов -" & vbCrLf & _
-           "включите 'Доверять доступ к объектной модели проектов VBA' и запустите скрипт снова.", vbCritical, MSG_TITLE
+    ShowFailure "загрузка модуля modHandlers" & vbCrLf & lastImportError & vbCrLf & _
+        "Если в тексте ошибки есть слова про доступ к объектной модели VBA: в Access откройте " & _
+        "Файл - Параметры - Центр управления безопасностью - Параметры центра управления безопасностью - " & _
+        "Параметры макросов, включите 'Доверять доступ к объектной модели проектов VBA' и запустите скрипт снова.", 0, "см. выше"
     app.Quit
     WScript.Quit 1
 End If
+LogLine "Модуль modHandlers загружен"
 If Not ImportModule("modBuild") Then
-    MsgBox "Не удалось загрузить модуль modBuild.", vbCritical, MSG_TITLE
+    ShowFailure "загрузка модуля modBuild" & vbCrLf & lastImportError, 0, "см. выше"
     app.Quit
     WScript.Quit 1
 End If
+LogLine "Модуль modBuild загружен"
 
 On Error Resume Next
 app.RunCommand 126
-Err.Clear
+If Err.Number <> 0 Then
+    LogLine "Компиляция модулей: " & Err.Number & " " & Err.Description
+    Err.Clear
+End If
 result = app.Run("BuildAll", sqlDir, resDir, logPath)
 If Err.Number <> 0 Then
-    MsgBox "Построение остановилось с ошибкой: " & Err.Description & vbCrLf & vbCrLf & _
-           "Скорее всего, в одном из модулей есть ошибка компиляции. Откройте Склад.accdb, " & _
-           "нажмите Alt+F11, затем Отладка - Компилировать, и сообщите, какая строка подсвечена.", vbCritical, MSG_TITLE
+    ShowFailure "построение запросов, форм и отчетов (процедура BuildAll)." & vbCrLf & _
+        "Если ошибка про компиляцию: откройте Склад.accdb, нажмите Alt+F11, затем Отладка - Компилировать и сообщите, какая строка подсвечена", _
+        Err.Number, Err.Description
     WScript.Quit 1
 End If
 On Error GoTo 0
