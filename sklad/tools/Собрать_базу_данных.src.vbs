@@ -196,6 +196,38 @@ Sub DescribeModule(moduleName)
     On Error GoTo 0
 End Sub
 
+' Подключает к проекту библиотеку DAO (работа с запросами). В базе, созданной не в Access,
+' этой ссылки нет, и без нее код не компилируется: "User-defined type not defined".
+Sub EnsureDaoReference()
+    Dim r, found, guids, g
+    found = False
+    On Error Resume Next
+    For Each r In app.References
+        If r.Name = "DAO" Then found = True
+    Next
+    Err.Clear
+    If found Then
+        LogLine "Ссылка на DAO уже есть"
+        On Error GoTo 0
+        Exit Sub
+    End If
+    app.References.AddFromGuid "{4AC9E1DA-5BAD-4AC7-86E3-24F4CDCECA28}", 12, 0
+    If Err.Number <> 0 Then
+        LogLine "Ссылка на DAO 12.0 (ACE): " & Err.Number & " " & Err.Description
+        Err.Clear
+        app.References.AddFromGuid "{00025E01-0000-0000-C000-000000000046}", 5, 0
+        If Err.Number <> 0 Then
+            LogLine "Ссылка на DAO 3.6: " & Err.Number & " " & Err.Description
+            Err.Clear
+        End If
+    End If
+    For Each r In app.References
+        LogLine "    ссылка: " & r.Name & " (" & r.FullPath & ")"
+    Next
+    Err.Clear
+    On Error GoTo 0
+End Sub
+
 ' Находит строку, на которой Access останавливает компиляцию, и записывает ее в журнал.
 ' Access сам покажет окно с ошибкой компиляции - его нужно закрыть кнопкой OK.
 Function DiagnoseCompile()
@@ -245,6 +277,7 @@ Function ImportAllModules()
         ok1 = ImportModuleBy("modHandlers", mode)
         ok2 = ImportModuleBy("modBuild", mode)
         If ok1 And ok2 Then
+            EnsureDaoReference
             If ModulesWork() Then
                 LogLine "Модули загружены и работают (способ " & mode & ")"
                 ImportAllModules = True
@@ -259,6 +292,7 @@ Function ImportAllModules()
     ' ничего не сработало: загружаем код еще раз и просим Access показать место ошибки
     ImportModuleBy "modHandlers", "windows-1251"
     ImportModuleBy "modBuild", "windows-1251"
+    EnsureDaoReference
     DescribeModule "modHandlers"
     DescribeModule "modBuild"
     MsgBox "Код загружен, но Access не может его откомпилировать." & vbCrLf & _
@@ -369,6 +403,7 @@ If Err.Number <> 0 Then
 End If
 On Error GoTo 0
 LogLine "База открыта в Access, версия " & app.Version
+EnsureDaoReference
 
 If Not ImportAllModules() Then
     ShowFailure "загрузка модулей с программным кодом" & vbCrLf & lastImportError & vbCrLf & _
