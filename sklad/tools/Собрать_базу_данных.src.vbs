@@ -164,18 +164,42 @@ Function ModulesWork()
     End If
     answer = app.Run("Ping")
     If Err.Number <> 0 Then
-        LogLine "Проверочный вызов Ping: " & Err.Number & " " & Err.Description
+        LogLine "Проверочный вызов Ping через Run: " & Err.Number & " " & Err.Description
         Err.Clear
-    ElseIf answer = "OK" Then
-        ModulesWork = True
+        answer = app.Eval("Ping()")
+        If Err.Number <> 0 Then
+            LogLine "Проверочный вызов Ping через Eval: " & Err.Number & " " & Err.Description
+            Err.Clear
+        End If
     End If
+    If answer = "OK" Then ModulesWork = True
     On Error GoTo 0
 End Function
+
+' Записывает в журнал, что лежит в модуле: число строк и первые строки (чтобы видеть, не исказился ли текст).
+Sub DescribeModule(moduleName)
+    Dim cm, n, i, t
+    On Error Resume Next
+    Set cm = app.VBE.ActiveVBProject.VBComponents(moduleName).CodeModule
+    If Err.Number <> 0 Then
+        LogLine "Модуль " & moduleName & " в редакторе VBA не найден: " & Err.Number & " " & Err.Description
+        Err.Clear
+        Exit Sub
+    End If
+    n = cm.CountOfLines
+    LogLine "Модуль " & moduleName & ": строк " & n
+    For i = 1 To 6
+        If i <= n Then LogLine "    " & i & ": " & cm.Lines(i, 1)
+    Next
+    LogLine "    процедура Ping на строке: " & cm.ProcStartLine("Ping", 0)
+    Err.Clear
+    On Error GoTo 0
+End Sub
 
 ' Находит строку, на которой Access останавливает компиляцию, и записывает ее в журнал.
 ' Access сам покажет окно с ошибкой компиляции - его нужно закрыть кнопкой OK.
 Function DiagnoseCompile()
-    Dim ctl, pane, sl, sc, el, ec, text, modName
+    Dim ctl, pane, sl, sc, el, ec, modName, i, first, last, cm
     DiagnoseCompile = ""
     On Error Resume Next
     app.VBE.MainWindow.Visible = True
@@ -193,10 +217,18 @@ Function DiagnoseCompile()
         Err.Clear
         Exit Function
     End If
+    sl = CLng(0): sc = CLng(0): el = CLng(0): ec = CLng(0)
     pane.GetSelection sl, sc, el, ec
-    modName = pane.CodeModule.Name
-    text = pane.CodeModule.Lines(sl, 1)
-    DiagnoseCompile = "модуль " & modName & ", строка " & sl & ": " & Trim(text)
+    Set cm = pane.CodeModule
+    modName = cm.Name
+    DiagnoseCompile = "модуль " & modName & ", строка " & sl & ": " & Trim(cm.Lines(sl, 1))
+    LogLine "Окно вокруг ошибки (модуль " & modName & ", выделено с " & sl & " по " & el & ", верхняя видимая строка " & pane.TopLine & "):"
+    first = sl - 3
+    If first < 1 Then first = 1
+    last = sl + 3
+    For i = first To last
+        LogLine "    " & i & ": " & cm.Lines(i, 1)
+    Next
     Err.Clear
     On Error GoTo 0
 End Function
@@ -227,6 +259,8 @@ Function ImportAllModules()
     ' ничего не сработало: загружаем код еще раз и просим Access показать место ошибки
     ImportModuleBy "modHandlers", "windows-1251"
     ImportModuleBy "modBuild", "windows-1251"
+    DescribeModule "modHandlers"
+    DescribeModule "modBuild"
     MsgBox "Код загружен, но Access не может его откомпилировать." & vbCrLf & _
            "Сейчас Access покажет сообщение об ошибке компиляции. Нажмите в нем OK - скрипт запишет, где ошибка.", _
            vbExclamation, MSG_TITLE
@@ -247,6 +281,17 @@ Sub TrustThisFolder(path)
         shell.RegWrite key & "AllowSubfolders", 1, "REG_DWORD"
         shell.RegWrite key & "Description", "Складской учет", "REG_SZ"
     Next
+    On Error GoTo 0
+End Sub
+
+' Снимает с файлов метку "загружено из интернета": из-за нее Access блокирует программный код в базе,
+' и процедуры "не находятся", даже когда с кодом все в порядке.
+Sub UnblockFiles(path)
+    On Error Resume Next
+    shell.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ""Get-ChildItem -LiteralPath '" & _
+              Replace(path, "'", "''") & "' -Recurse -Force | Unblock-File""", 0, True
+    LogLine "Метка загрузки из интернета снята с файлов папки (код " & Err.Number & ")"
+    Err.Clear
     On Error GoTo 0
 End Sub
 
@@ -295,6 +340,7 @@ If answer = vbYes Then TrustThisFolder folder
 
 If fso.FileExists(logPath) Then fso.DeleteFile logPath, True
 LogLine "Начало сборки. Папка: " & folder
+UnblockFiles folder
 
 On Error Resume Next
 fso.CopyFile templatePath, targetPath, True
@@ -341,6 +387,10 @@ If Err.Number <> 0 Then
     Err.Clear
 End If
 result = app.Run("BuildAll", sqlDir, resDir, logPath)
+If Err.Number = 2517 Then
+    Err.Clear
+    result = app.Eval("BuildAll('" & sqlDir & "','" & resDir & "','" & logPath & "')")
+End If
 If Err.Number <> 0 Then
     ShowFailure "построение запросов, форм и отчетов (процедура BuildAll)." & vbCrLf & _
         "Если ошибка про компиляцию: откройте Склад.accdb, нажмите Alt+F11, затем Отладка - Компилировать и сообщите, какая строка подсвечена", _
