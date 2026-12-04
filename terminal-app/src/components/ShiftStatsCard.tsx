@@ -68,15 +68,11 @@ export default function ShiftStatsCard({ shift }: { shift: Shift }) {
           <Text style={styles.sectionLabel}>Наличность в кассе</Text>
           <View style={[styles.card, styles.cashCard]}>
             <View style={styles.cashHero}>
-              <Text style={styles.cashHeroLabel}>В ящике</Text>
-              <Text style={styles.cashHeroValue}>{formatMoney(cash.drawerCash ?? cash.expectedCash)}</Text>
+              <Text style={styles.cashHeroLabel}>Сейчас в кассе</Text>
+              <Text style={styles.cashHeroValue}>{formatMoney(cash.expectedCash)}</Text>
             </View>
             <View style={styles.paymentRow}>
-              <Text style={styles.paymentLabel}>Счётчик смены</Text>
-              <Text style={styles.paymentValue}>{formatMoney(cash.expectedCash)}</Text>
-            </View>
-            <View style={[styles.paymentRow, styles.paymentRowBorder]}>
-              <Text style={styles.paymentLabel}>Остаток на открытии</Text>
+              <Text style={styles.paymentLabel}>Утро</Text>
               <Text style={styles.paymentValue}>{formatMoney(cash.openingCash)}</Text>
             </View>
             <View style={[styles.paymentRow, styles.paymentRowBorder]}>
@@ -87,17 +83,9 @@ export default function ShiftStatsCard({ shift }: { shift: Shift }) {
               <Text style={styles.paymentLabel}>Внесения</Text>
               <Text style={styles.paymentValue}>+{formatMoney(cash.deposits)}</Text>
             </View>
-            {(cash.shiftWithdrawals ?? 0) > 0 ? (
-              <View style={[styles.paymentRow, styles.paymentRowBorder]}>
-                <Text style={styles.paymentLabel}>Изъятия по счётчику</Text>
-                <Text style={styles.paymentValue}>−{formatMoney(cash.shiftWithdrawals ?? 0)}</Text>
-              </View>
-            ) : null}
             <View style={[styles.paymentRow, styles.paymentRowBorder]}>
-              <Text style={styles.paymentLabel}>Инкассации из ящика</Text>
-              <Text style={styles.paymentValue}>
-                −{formatMoney(Math.max(0, cash.withdrawals - (cash.shiftWithdrawals ?? cash.withdrawals)))}
-              </Text>
+              <Text style={styles.paymentLabel}>Инкассации</Text>
+              <Text style={styles.paymentValue}>−{formatMoney(cash.withdrawals)}</Text>
             </View>
           </View>
         </>

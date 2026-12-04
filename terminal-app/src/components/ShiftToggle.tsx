@@ -330,9 +330,7 @@ export default function ShiftToggle() {
 
       {isOpen && shift?.cash ? (
         <Text style={styles.cashHint}>
-          Счётчик смены: {Math.round(shift.cash.expectedCash).toLocaleString('ru-RU')} ₽
-          {'\n'}
-          В ящике: {Math.round(shift.cash.drawerCash ?? shift.cash.expectedCash).toLocaleString('ru-RU')} ₽
+          Сейчас в кассе: {Math.round(shift.cash.expectedCash).toLocaleString('ru-RU')} ₽
         </Text>
       ) : null}
 
@@ -357,7 +355,7 @@ export default function ShiftToggle() {
         title="Пересчёт наличных"
         subtitle={
           shift?.cash
-            ? `Для закрытия введите счётчик смены: ${Math.round(shift.cash.expectedCash).toLocaleString('ru-RU')} ₽. Инкассация его не меняет. В ящике сейчас ${Math.round(shift.cash.drawerCash ?? shift.cash.expectedCash).toLocaleString('ru-RU')} ₽.`
+            ? `По счёту ${Math.round(shift.cash.expectedCash).toLocaleString('ru-RU')} ₽. Это утро плюс продажи этой смены минус инкассации.`
             : 'Обязательно введите фактическую сумму наличных в кассе.'
         }
         confirmLabel="Закрыть смену"
