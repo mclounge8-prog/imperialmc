@@ -24,7 +24,7 @@ import {
   fetchVenueTobaccoSettings,
   markTobaccoCountSkipped,
 } from '../services/tobaccoAccounting.js';
-import { shiftExpectedCash } from '../services/cashDrawer.js';
+import { loadFnCashToWithdraw, shiftExpectedCash } from '../services/cashDrawer.js';
 import { ensureCashDrawerSchema } from '../services/cashOnHand.js';
 
 const apiShifts = new Hono();
@@ -388,6 +388,16 @@ apiShifts.post('/close', async (c) => {
           maxQuota: holdRows[0].quota,
         }),
       };
+    }
+    const fnCash = await loadFnCashToWithdraw(client, shift.id);
+    if (fnCash > 0) {
+      await enqueueCashFiscalJob(client, {
+        venueId,
+        shiftId: shift.id,
+        type: 'cash_out',
+        amount: fnCash,
+        operatorName: staff.name,
+      });
     }
     await enqueueShiftFiscalJob(client, {
       venueId,
