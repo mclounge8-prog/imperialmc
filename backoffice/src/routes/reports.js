@@ -13,6 +13,7 @@ import { formatVenueDateTime, venueDayBounds, venueTodayISO } from '../utils/tim
 import { sendHeldCashReceipt, zButtonDecision } from '../services/cashFiscalHold.js';
 import { enqueueShiftFiscalJob } from '../services/fiscalQueue.js';
 import { hasNewerOpenShiftDone } from '../services/fiscalJobGuards.js';
+import { shiftExpectedCash } from '../services/cashDrawer.js';
 
 const reports = new Hono();
 reports.use('*', requireAuthApi);
@@ -275,7 +276,8 @@ async function fetchCashShifts({ venueId, dateFrom, dateTo, shiftId }) {
             COALESCE(rec.revenue_total, 0) AS revenue_total,
             COALESCE(rec.receipts_count, 0) AS receipts_count,
             COALESCE(mov.deposits, 0) AS deposits,
-            COALESCE(mov.withdrawals, 0) AS withdrawals
+            COALESCE(mov.withdrawals, 0) AS withdrawals,
+            COALESCE(mov.shift_withdrawals, 0) AS shift_withdrawals
      FROM shifts s
      JOIN venues v ON v.id = s.venue_id
      LEFT JOIN venue_atol_settings atolset ON atolset.venue_id = s.venue_id
@@ -299,7 +301,8 @@ async function fetchCashShifts({ venueId, dateFrom, dateTo, shiftId }) {
      LEFT JOIN LATERAL (
        SELECT
          COALESCE(SUM(amount) FILTER (WHERE type = 'deposit'), 0) AS deposits,
-         COALESCE(SUM(amount) FILTER (WHERE type = 'withdrawal'), 0) AS withdrawals
+         COALESCE(SUM(amount) FILTER (WHERE type = 'withdrawal'), 0) AS withdrawals,
+         COALESCE(SUM(amount) FILTER (WHERE type = 'withdrawal' AND affects_shift), 0) AS shift_withdrawals
        FROM cash_movements
        WHERE shift_id = s.id
      ) mov ON true
@@ -352,7 +355,12 @@ async function fetchCashShifts({ venueId, dateFrom, dateTo, shiftId }) {
     const cashSales = Number(row.cash_sales || 0);
     const deposits = Number(row.deposits || 0);
     const withdrawals = Number(row.withdrawals || 0);
-    const expectedCash = roundMoney(openingCash + cashSales + deposits - withdrawals);
+    const expectedCash = shiftExpectedCash({
+      openingCash,
+      cashSales,
+      deposits,
+      shiftWithdrawals: Number(row.shift_withdrawals || 0),
+    });
     const countedCash = row.closing_cash != null ? Number(row.closing_cash) : null;
     const expectedAtClose =
       row.closing_cash_expected != null ? Number(row.closing_cash_expected) : expectedCash;

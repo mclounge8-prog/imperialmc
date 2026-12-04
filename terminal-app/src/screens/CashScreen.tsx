@@ -126,11 +126,13 @@ export default function CashScreen() {
       {error ? <Text style={styles.errorBanner}>{error}</Text> : null}
 
       <View style={styles.hero}>
-        <Text style={styles.heroLabel}>Сейчас в кассе (расчёт)</Text>
-        <Text style={styles.heroValue}>{formatMoney(shift.cash.expectedCash)}</Text>
+        <Text style={styles.heroLabel}>В ящике</Text>
+        <Text style={styles.heroValue}>{formatMoney(shift.cash.drawerCash ?? shift.cash.expectedCash)}</Text>
         <Text style={styles.heroMeta}>
-          Открытие {formatMoney(shift.cash.openingCash)} · продажи {formatMoney(shift.cash.cashSales)} ·
-          внесения {formatMoney(shift.cash.deposits)} · инкассации {formatMoney(shift.cash.withdrawals)}
+          Счётчик смены {formatMoney(shift.cash.expectedCash)} · продажи {formatMoney(shift.cash.cashSales)} ·
+          внесения {formatMoney(shift.cash.deposits)}
+          {'\n'}
+          Инкассации из ящика {formatMoney(Math.max(0, shift.cash.withdrawals - (shift.cash.shiftWithdrawals ?? shift.cash.withdrawals)))}
         </Text>
       </View>
 
@@ -149,7 +151,7 @@ export default function CashScreen() {
           onPress={() => setPromptType('withdrawal')}
         >
           <Text style={styles.actionTitle}>Инкассация</Text>
-          <Text style={styles.actionSub}>Изъять наличные</Text>
+          <Text style={styles.actionSub}>Из денег в ящике</Text>
         </Pressable>
       </View>
 
@@ -187,7 +189,11 @@ export default function CashScreen() {
       <AmountPromptModal
         visible={promptType != null}
         title={promptType === 'deposit' ? 'Внесение наличных' : 'Инкассация'}
-        subtitle="Сумма уйдёт в учёт смены и напечатается учётным чеком на АТОЛ."
+        subtitle={
+          promptType === 'deposit'
+            ? 'Сумма уйдёт в учёт смены и напечатается учётным чеком на АТОЛ.'
+            : 'Сумма спишется из ящика. Счётчик смены и АТОЛ не изменятся.'
+        }
         confirmLabel={promptType === 'deposit' ? 'Внести' : 'Изымать'}
         initialValue=""
         allowZero={false}

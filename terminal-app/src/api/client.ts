@@ -611,7 +611,9 @@ export type ShiftCash = {
   cashSales: number;
   deposits: number;
   withdrawals: number;
+  shiftWithdrawals?: number;
   expectedCash: number;
+  drawerCash?: number;
   countedCash: number | null;
   difference: number | null;
 };

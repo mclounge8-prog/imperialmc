@@ -867,7 +867,7 @@
               '<div class="stat-card-label">' + escapeHtml(def.label) + '</div>' +
               '<div class="stat-card-value">' + def.formatter(m.value) + '</div>' +
               '<div class="stat-card-delta flat">' +
-                '<span>сейчас в кассе</span>' +
+                '<span>в ящике</span>' +
                 '<span class="stat-card-delta-abs">' +
                   (openCount ? openCount + ' откр.' : 'нет открытых') +
                 '</span>' +
@@ -1114,9 +1114,7 @@
         '</div>' +
         '<ul class="cash-on-hand-detail-list">' +
           venues.map(function (v) {
-            var amount = v.hasOpenShift
-              ? formatMoney(v.expectedCash)
-              : 'смена закрыта';
+            var amount = formatMoney(v.drawerCash != null ? v.drawerCash : v.expectedCash);
             return (
               '<li class="cash-on-hand-detail-row' + (v.hasOpenShift ? '' : ' is-closed') + '">' +
                 '<span>' + escapeHtml(v.venueName) + '</span>' +
@@ -1136,7 +1134,7 @@
     chartSheetTitle.textContent = def.label;
 
     if (def.kind === 'cashOnHand') {
-      chartSheetCompare.textContent = 'Сейчас в кассе по открытым сменам';
+      chartSheetCompare.textContent = 'Деньги в ящике, включая незабранный остаток';
       if (chartSheetLegend) chartSheetLegend.style.display = 'none';
       chartSheetPlot.innerHTML = buildCashOnHandDetail(m);
       chartSheet.classList.remove('screen-hidden');

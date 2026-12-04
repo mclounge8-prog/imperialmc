@@ -141,9 +141,7 @@ function renderCashOnHandWidget(cashOnHand) {
               (v) => `
             <li class="cash-on-hand-row${v.hasOpenShift ? '' : ' is-closed'}">
               <span class="cash-on-hand-venue">${escapeHtml(v.venueName)}</span>
-              <span class="cash-on-hand-amount">${
-                v.hasOpenShift ? formatMoney(v.expectedCash, { decimals: 2 }) : 'смена закрыта'
-              }</span>
+              <span class="cash-on-hand-amount">${formatMoney(v.drawerCash ?? v.expectedCash, { decimals: 2 })}</span>
             </li>
           `
             )
@@ -156,7 +154,7 @@ function renderCashOnHandWidget(cashOnHand) {
       <div class="widget-header">
         <div>
           <h2>Наличка</h2>
-          <p class="hint">Сейчас в кассе по открытым сменам${
+          <p class="hint">Деньги в ящике, включая незабранный остаток${
             openCount ? ` · ${openCount} откр.` : ''
           }</p>
         </div>
