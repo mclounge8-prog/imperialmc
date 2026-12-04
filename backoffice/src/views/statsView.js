@@ -156,7 +156,7 @@ function renderCashOnHandWidget(cashOnHand) {
       <div class="widget-header">
         <div>
           <h2>Наличка</h2>
-          <p class="hint">Сейчас в кассе по открытым сменам${
+          <p class="hint">По открытым сменам: утро + продажи − инкассации${
             openCount ? ` · ${openCount} откр.` : ''
           }</p>
         </div>

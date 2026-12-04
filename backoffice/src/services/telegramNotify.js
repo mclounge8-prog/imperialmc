@@ -483,6 +483,7 @@ export function buildShiftCloseMessage({
   cashier,
   when,
   expectedCash,
+  drawerCash = null,
   showCashOfd = false,
   cashReceipts = null,
   cashQuota = null,
@@ -493,6 +494,7 @@ export function buildShiftCloseMessage({
     '',
     `Наличные при закрытии: <b>${escapeHtml(formatMoney(closingCash))}</b>`,
     expectedCash != null ? `Ожидалось по учёту: ${escapeHtml(formatMoney(expectedCash))}` : null,
+    drawerCash != null ? `В ящике: ${escapeHtml(formatMoney(drawerCash))}` : null,
     `Выручка: <b>${escapeHtml(formatMoney(revenueTotal))}</b>`,
     `Наличные оплаты: ${escapeHtml(formatMoney(cashSales))}`,
     `Карта: ${escapeHtml(formatMoney(cardSales))}`,
@@ -564,13 +566,22 @@ export function buildTobaccoCountMessage({
   return linesOut.join('\n');
 }
 
-export function buildCashMovementMessage({ venueName, type, amount, comment, cashier, when }) {
+export function buildCashMovementMessage({
+  venueName,
+  type,
+  amount,
+  comment,
+  cashier,
+  when,
+  drawerCash = null,
+}) {
   const isOut = type === 'withdrawal';
   const title = isOut ? '🏦 Инкассация' : '➕ Внесение наличности';
   return [
     header(title, venueName, when),
     '',
     `Сумма: <b>${escapeHtml(formatMoney(amount))}</b>`,
+    isOut && drawerCash != null ? `В ящике: <b>${escapeHtml(formatMoney(drawerCash))}</b>` : null,
     comment ? `Комментарий: ${escapeHtml(comment)}` : null,
     `Кассир: ${escapeHtml(cashier || '—')}`,
   ]

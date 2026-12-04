@@ -126,10 +126,10 @@ export default function CashScreen() {
       {error ? <Text style={styles.errorBanner}>{error}</Text> : null}
 
       <View style={styles.hero}>
-        <Text style={styles.heroLabel}>Сейчас в кассе (расчёт)</Text>
+        <Text style={styles.heroLabel}>Сейчас в кассе</Text>
         <Text style={styles.heroValue}>{formatMoney(shift.cash.expectedCash)}</Text>
         <Text style={styles.heroMeta}>
-          Открытие {formatMoney(shift.cash.openingCash)} · продажи {formatMoney(shift.cash.cashSales)} ·
+          Утро {formatMoney(shift.cash.openingCash)} · продажи {formatMoney(shift.cash.cashSales)} ·
           внесения {formatMoney(shift.cash.deposits)} · инкассации {formatMoney(shift.cash.withdrawals)}
         </Text>
       </View>
@@ -187,7 +187,11 @@ export default function CashScreen() {
       <AmountPromptModal
         visible={promptType != null}
         title={promptType === 'deposit' ? 'Внесение наличных' : 'Инкассация'}
-        subtitle="Сумма уйдёт в учёт смены и напечатается учётным чеком на АТОЛ."
+        subtitle={
+          promptType === 'deposit'
+            ? 'Сумма уйдёт в учёт смены и напечатается учётным чеком на АТОЛ.'
+            : 'Сумма спишется с нашего счёта. На АТОЛ не уйдёт.'
+        }
         confirmLabel={promptType === 'deposit' ? 'Внести' : 'Изымать'}
         initialValue=""
         allowZero={false}

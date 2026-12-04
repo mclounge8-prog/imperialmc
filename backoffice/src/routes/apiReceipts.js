@@ -11,6 +11,7 @@ import {
   fetchVenueName,
   notifyTelegramSafe,
 } from '../services/telegramNotify.js';
+import { ensureCashDrawerSchema } from '../services/cashOnHand.js';
 
 const apiReceipts = new Hono();
 apiReceipts.use('*', requireStaffToken);
@@ -403,14 +404,17 @@ apiReceipts.post('/:id/refund', async (c) => {
     );
 
     // Если чек был в другой (уже закрытой) смене — наличную часть отражаем
-    // изъятием в текущей открытой смене, иначе ожидаемая касса не изменится.
+    // изъятием в счётчике текущей смены. Из ящика продажа уже ушла вместе
+    // со статусом чека, второй раз её не вычитаем.
     const cashAmount = roundMoney(
       payments.filter((p) => p.method === 'cash').reduce((s, p) => s + p.amount, 0)
     );
     if (cashAmount > 0.009 && Number(receipt.shift_id) !== Number(openShift.id)) {
+      await ensureCashDrawerSchema();
       await client.query(
-        `INSERT INTO cash_movements (venue_id, shift_id, type, amount, comment, staff_id, staff_name)
-         VALUES ($1, $2, 'withdrawal', $3, $4, $5, $6)`,
+        `INSERT INTO cash_movements
+           (venue_id, shift_id, type, amount, comment, staff_id, staff_name, affects_shift, affects_drawer)
+         VALUES ($1, $2, 'withdrawal', $3, $4, $5, $6, true, false)`,
         [
           receipt.venue_id,
           openShift.id,

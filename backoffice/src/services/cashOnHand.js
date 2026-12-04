@@ -1,21 +1,35 @@
 import { pool } from '../db.js';
+import { shiftExpectedCash } from './cashDrawer.js';
 
-function roundMoney(value) {
-  return Math.round(Number(value) * 100) / 100;
+let schemaReady = null;
+
+export function ensureCashDrawerSchema() {
+  if (!schemaReady) {
+    schemaReady = (async () => {
+      await pool.query(
+        `ALTER TABLE cash_movements
+         ADD COLUMN IF NOT EXISTS affects_shift BOOLEAN NOT NULL DEFAULT true`
+      );
+      await pool.query(
+        `ALTER TABLE cash_movements
+         ADD COLUMN IF NOT EXISTS affects_drawer BOOLEAN NOT NULL DEFAULT true`
+      );
+    })().catch((err) => {
+      schemaReady = null;
+      throw err;
+    });
+  }
+  return schemaReady;
 }
 
 /**
- * Сейчас в кассе по открытым сменам:
- * opening_cash + cash sales (paid) + deposits − withdrawals.
- * Заведения без открытой смены — 0 (hasOpenShift: false).
- *
- * @param {string|null} venueId фильтр по одному заведению (или null = все)
- * @returns {{ total: number, venues: Array<{venueId, venueName, expectedCash, hasOpenShift, shiftId}> }}
+ * Наличка по открытой смене: утро (неизъятое с прошлого закрытия) + продажи
+ * наличными + внесения − инкассации. Закрытая смена — 0.
  */
 export async function fetchCashOnHand(venueId = null) {
+  await ensureCashDrawerSchema();
   const params = [];
-  const venueFilter = venueId ? (params.push(venueId), `WHERE v.id = $1`) : '';
-
+  const venueFilter = venueId ? (params.push(venueId), 'WHERE v.id = $1') : '';
   const { rows } = await pool.query(
     `SELECT
        v.id AS venue_id,
@@ -46,22 +60,28 @@ export async function fetchCashOnHand(venueId = null) {
   const venues = rows.map((row) => {
     const hasOpenShift = Boolean(row.shift_id);
     const expectedCash = hasOpenShift
-      ? roundMoney(
-          Number(row.opening_cash) +
-            Number(row.cash_sales) +
-            Number(row.deposits) -
-            Number(row.withdrawals)
-        )
+      ? shiftExpectedCash({
+          openingCash: row.opening_cash,
+          cashSales: row.cash_sales,
+          deposits: row.deposits,
+          shiftWithdrawals: row.withdrawals,
+        })
       : 0;
     return {
       venueId: row.venue_id,
       venueName: row.venue_name,
       expectedCash,
+      drawerCash: expectedCash,
       hasOpenShift,
       shiftId: row.shift_id || null,
     };
   });
 
-  const total = roundMoney(venues.reduce((sum, v) => sum + v.expectedCash, 0));
+  const total = shiftExpectedCash({
+    openingCash: 0,
+    cashSales: venues.reduce((sum, venue) => sum + venue.expectedCash, 0),
+    deposits: 0,
+    shiftWithdrawals: 0,
+  });
   return { total, venues };
 }

@@ -68,11 +68,11 @@ export default function ShiftStatsCard({ shift }: { shift: Shift }) {
           <Text style={styles.sectionLabel}>Наличность в кассе</Text>
           <View style={[styles.card, styles.cashCard]}>
             <View style={styles.cashHero}>
-              <Text style={styles.cashHeroLabel}>Сейчас в кассе (расчёт)</Text>
+              <Text style={styles.cashHeroLabel}>Сейчас в кассе</Text>
               <Text style={styles.cashHeroValue}>{formatMoney(cash.expectedCash)}</Text>
             </View>
             <View style={styles.paymentRow}>
-              <Text style={styles.paymentLabel}>Остаток на открытии</Text>
+              <Text style={styles.paymentLabel}>Утро</Text>
               <Text style={styles.paymentValue}>{formatMoney(cash.openingCash)}</Text>
             </View>
             <View style={[styles.paymentRow, styles.paymentRowBorder]}>

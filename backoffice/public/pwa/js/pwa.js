@@ -1114,9 +1114,7 @@
         '</div>' +
         '<ul class="cash-on-hand-detail-list">' +
           venues.map(function (v) {
-            var amount = v.hasOpenShift
-              ? formatMoney(v.expectedCash)
-              : 'смена закрыта';
+            var amount = v.hasOpenShift ? formatMoney(v.expectedCash) : 'смена закрыта';
             return (
               '<li class="cash-on-hand-detail-row' + (v.hasOpenShift ? '' : ' is-closed') + '">' +
                 '<span>' + escapeHtml(v.venueName) + '</span>' +
@@ -1136,7 +1134,7 @@
     chartSheetTitle.textContent = def.label;
 
     if (def.kind === 'cashOnHand') {
-      chartSheetCompare.textContent = 'Сейчас в кассе по открытым сменам';
+      chartSheetCompare.textContent = 'По открытым сменам: утро + продажи − инкассации';
       if (chartSheetLegend) chartSheetLegend.style.display = 'none';
       chartSheetPlot.innerHTML = buildCashOnHandDetail(m);
       chartSheet.classList.remove('screen-hidden');

@@ -24,6 +24,8 @@ import {
   fetchVenueTobaccoSettings,
   markTobaccoCountSkipped,
 } from '../services/tobaccoAccounting.js';
+import { loadFnCashToWithdraw, shiftExpectedCash } from '../services/cashDrawer.js';
+import { ensureCashDrawerSchema } from '../services/cashOnHand.js';
 
 const apiShifts = new Hono();
 apiShifts.use('*', requireStaffToken);
@@ -36,16 +38,21 @@ function roundMoney(value) {
 
 async function fetchCashMovementTotals(shiftId) {
   const { rows } = await pool.query(
-    `SELECT type, COALESCE(SUM(amount), 0) AS amount
+    `SELECT type,
+            COALESCE(affects_shift, true) AS affects_shift,
+            COALESCE(SUM(amount), 0) AS amount
      FROM cash_movements
      WHERE shift_id = $1
-     GROUP BY type`,
+     GROUP BY type, COALESCE(affects_shift, true)`,
     [shiftId]
   );
-  const totals = { deposit: 0, withdrawal: 0 };
+  const totals = { deposit: 0, withdrawal: 0, shiftWithdrawal: 0 };
   for (const row of rows) {
-    if (row.type === 'deposit' || row.type === 'withdrawal') {
-      totals[row.type] = Number(row.amount);
+    const amount = Number(row.amount);
+    if (row.type === 'deposit') totals.deposit += amount;
+    if (row.type === 'withdrawal') {
+      totals.withdrawal += amount;
+      if (row.affects_shift) totals.shiftWithdrawal += amount;
     }
   }
   return totals;
@@ -79,16 +86,22 @@ async function fetchShiftStats(shift) {
 
   const movements = await fetchCashMovementTotals(shiftId);
   const openingCash = Number(shift.opening_cash || 0);
-  const expectedCash = roundMoney(
-    openingCash + paymentBreakdown.cash + movements.deposit - movements.withdrawal
-  );
+  // Утро (что не забрали вчера) + продажи этой смены + внесения − инкассации.
+  const expectedCash = shiftExpectedCash({
+    openingCash,
+    cashSales: paymentBreakdown.cash,
+    deposits: movements.deposit,
+    shiftWithdrawals: movements.withdrawal,
+  });
 
   const cash = {
     openingCash,
     cashSales: paymentBreakdown.cash,
     deposits: movements.deposit,
     withdrawals: movements.withdrawal,
+    shiftWithdrawals: movements.withdrawal,
     expectedCash,
+    drawerCash: expectedCash,
     // Фактический пересчёт — только после закрытия (или null, пока открыта).
     countedCash: shift.closing_cash != null ? Number(shift.closing_cash) : null,
     difference:
@@ -233,17 +246,7 @@ apiShifts.post('/open', async (c) => {
         type: 'open_shift',
         operatorName: staff.name,
       });
-
-      // Остаток на открытии = внесение в денежный ящик ККТ (учётный чек cashIn).
-      if (openingCash > 0) {
-        await enqueueCashFiscalJob(client, {
-          venueId,
-          shiftId: shift.id,
-          type: 'cash_in',
-          amount: openingCash,
-          operatorName: staff.name,
-        });
-      }
+      // Сумма утра остаётся только в нашем счёте. В АТОЛ смена открывается с нуля.
     }
 
     await client.query('COMMIT');
@@ -386,6 +389,16 @@ apiShifts.post('/close', async (c) => {
         }),
       };
     }
+    const fnCash = await loadFnCashToWithdraw(client, shift.id);
+    if (fnCash > 0) {
+      await enqueueCashFiscalJob(client, {
+        venueId,
+        shiftId: shift.id,
+        type: 'cash_out',
+        amount: fnCash,
+        operatorName: staff.name,
+      });
+    }
     await enqueueShiftFiscalJob(client, {
       venueId,
       shiftId: shift.id,
@@ -418,6 +431,7 @@ apiShifts.post('/close', async (c) => {
           venueName,
           closingCash: countedCash,
           expectedCash,
+          drawerCash: stats.cash.drawerCash,
           revenueTotal: stats.revenueTotal,
           cashSales: stats.paymentBreakdown.cash,
           cardSales: stats.paymentBreakdown.card,
@@ -478,6 +492,8 @@ apiShifts.post('/cash-movements', async (c) => {
     return c.json({ error: 'Нужны venue_id, type (deposit|withdrawal) и amount > 0' });
   }
 
+  await ensureCashDrawerSchema();
+
   const shift = await fetchOpenShift(venueId);
   if (!shift) {
     c.status(409);
@@ -489,7 +505,7 @@ apiShifts.post('/cash-movements', async (c) => {
     if (amount > stats.cash.expectedCash + 0.001) {
       c.status(400);
       return c.json({
-        error: `Нельзя изъять ${amount} ₽: в кассе ожидается ${stats.cash.expectedCash} ₽`,
+        error: `Нельзя изъять ${amount} ₽: по счёту ${stats.cash.expectedCash} ₽`,
       });
     }
   }
@@ -497,24 +513,31 @@ apiShifts.post('/cash-movements', async (c) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // Инкассация уменьшает наш счётчик и на АТОЛ не уходит.
+    // Внесение по-прежнему печатается на кассе.
     const { rows } = await client.query(
-      `INSERT INTO cash_movements (venue_id, shift_id, type, amount, comment, staff_id, staff_name)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `INSERT INTO cash_movements
+         (venue_id, shift_id, type, amount, comment, staff_id, staff_name, affects_shift, affects_drawer)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true)
        RETURNING *`,
-      [venueId, shift.id, type, amount, comment, staff.sub, staff.name]
+      [venueId, shift.id, type, amount, comment, staff.sub, staff.name, true]
     );
 
-    await enqueueCashFiscalJob(client, {
-      venueId,
-      shiftId: shift.id,
-      type: type === 'deposit' ? 'cash_in' : 'cash_out',
-      amount,
-      operatorName: staff.name,
-    });
+    if (type === 'deposit') {
+      await enqueueCashFiscalJob(client, {
+        venueId,
+        shiftId: shift.id,
+        type: 'cash_in',
+        amount,
+        operatorName: staff.name,
+      });
+    }
 
     await client.query('COMMIT');
 
     const venueName = await fetchVenueName(venueId);
+    const refreshed = await fetchOpenShift(venueId);
+    const stats = await fetchShiftStats(refreshed);
     notifyTelegramSafe(
       buildCashMovementMessage({
         venueName,
@@ -522,12 +545,10 @@ apiShifts.post('/cash-movements', async (c) => {
         amount,
         comment,
         cashier: staff.name,
+        drawerCash: type === 'withdrawal' ? stats.cash.expectedCash : null,
       }),
       { venueId }
     );
-
-    const refreshed = await fetchOpenShift(venueId);
-    const stats = await fetchShiftStats(refreshed);
     return c.json({
       movement: {
         id: rows[0].id,

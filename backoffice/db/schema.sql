@@ -551,6 +551,13 @@ CREATE TABLE IF NOT EXISTS cash_movements (
 CREATE INDEX IF NOT EXISTS idx_cash_movements_shift ON cash_movements(shift_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_cash_movements_venue ON cash_movements(venue_id, created_at);
 
+-- affects_shift: изъятие двигает счётчик смены (старые инкассации и возврат чужого чека).
+-- Новая инкассация ставит false: счётчик открытия/закрытия не трогаем.
+-- affects_drawer: изъятие вычитается из денег в ящике. Возврат чужого чека — false,
+-- потому что продажа уже исчезла из оплаченных чеков.
+ALTER TABLE cash_movements ADD COLUMN IF NOT EXISTS affects_shift BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE cash_movements ADD COLUMN IF NOT EXISTS affects_drawer BOOLEAN NOT NULL DEFAULT true;
+
 -- Для TTL-очистки завершённых фискальных заданий (не раздувать таблицу).
 CREATE INDEX IF NOT EXISTS idx_fiscal_jobs_created_at ON fiscal_jobs(created_at);
 
