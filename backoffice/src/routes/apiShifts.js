@@ -246,17 +246,7 @@ apiShifts.post('/open', async (c) => {
         type: 'open_shift',
         operatorName: staff.name,
       });
-
-      // Остаток на открытии = внесение в денежный ящик ККТ (учётный чек cashIn).
-      if (openingCash > 0) {
-        await enqueueCashFiscalJob(client, {
-          venueId,
-          shiftId: shift.id,
-          type: 'cash_in',
-          amount: openingCash,
-          operatorName: staff.name,
-        });
-      }
+      // Сумма утра остаётся только в нашем счёте. В АТОЛ смена открывается с нуля.
     }
 
     await client.query('COMMIT');
