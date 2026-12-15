@@ -349,6 +349,14 @@ CREATE TABLE IF NOT EXISTS devices (
   last_seen_at  TIMESTAMPTZ
 );
 
+-- Кто из планшетов точки сейчас печатает на кассе. Касса принимает одно
+-- подключение, поэтому очередь отдаёт задания только этому устройству.
+CREATE TABLE IF NOT EXISTS venue_fiscal_holders (
+  venue_id   INT PRIMARY KEY REFERENCES venues(id) ON DELETE CASCADE,
+  device_id  INT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  held_until TIMESTAMPTZ NOT NULL
+);
+
 -- Одноразовые короткие коды для регистрации нового устройства
 CREATE TABLE IF NOT EXISTS device_registration_codes (
   code       VARCHAR(10) PRIMARY KEY,

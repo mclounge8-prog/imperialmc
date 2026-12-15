@@ -19,6 +19,7 @@ import {
   shouldAdoptLastDocument,
 } from './fiscalReconcile';
 import { FN_CASH_DRAWER_CAP, readFnCashSum } from './fnCashSum';
+import { isFiscalPortBusy } from './fiscalPort';
 
 // Настройки читаем на каждый проход очереди (раз в ~15с). Раньше кэш на
 // всю сессию ломал Карлу/новые точки: включили АТОЛ в бэкофисе, а терминал
@@ -186,6 +187,18 @@ export async function runPendingFiscalJobs(venueId: number, token: string): Prom
           fiscalDatetime: fields.fiscalDatetime,
         });
       } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (isFiscalPortBusy(message)) {
+          console.warn(
+            `[ATOL] задание #${job.id} — порт занят, чек заберёт планшет, который держит кассу`
+          );
+          await reportFiscalJobResult(job.id, token, {
+            success: false,
+            release: true,
+            error: message,
+          }).catch(() => {});
+          break;
+        }
         const adopted = isSellLikeJob(job.type)
           ? await tryAdoptPrintedDocument(job, settings)
           : null;
@@ -198,7 +211,6 @@ export async function runPendingFiscalJobs(venueId: number, token: string): Prom
           });
           continue;
         }
-        const message = err instanceof Error ? err.message : String(err);
         console.warn(`[ATOL] задание #${job.id} — ошибка:`, message);
         notifyFiscalError({
           kind: 'atol',

@@ -259,15 +259,26 @@ export type Order = {
 
 type OrderEnvelope = { order: Order };
 
+let fiscalDeviceToken: string | null = null;
+
+export function setFiscalDeviceToken(token: string | null): void {
+  fiscalDeviceToken = token || null;
+}
+
+function fiscalDeviceHeaders(): Record<string, string> {
+  return fiscalDeviceToken ? { 'X-Device-Token': fiscalDeviceToken } : {};
+}
+
 async function authorizedRequest<T>(
   path: string,
   token: string,
-  options: { method?: string; body?: unknown } = {}
+  options: { method?: string; body?: unknown; headers?: Record<string, string> } = {}
 ): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: options.method || 'GET',
     headers: {
       Authorization: `Bearer ${token}`,
+      ...(options.headers || {}),
       ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
@@ -917,13 +928,15 @@ export type FiscalJob = {
 export async function fetchNextFiscalJob(venueId: number, token: string): Promise<FiscalJob | null> {
   const { job } = await authorizedRequest<{ job: FiscalJob | null }>(
     `/api/fiscal/jobs/next?venueId=${venueId}`,
-    token
+    token,
+    { headers: fiscalDeviceHeaders() }
   );
   return job;
 }
 
 export type FiscalJobResult = {
   success: boolean;
+  release?: boolean;
   fiscalDocNumber?: number | null;
   fiscalSign?: string | null;
   fiscalDatetime?: string | null;
@@ -935,7 +948,11 @@ export async function reportFiscalJobResult(
   token: string,
   result: FiscalJobResult
 ): Promise<void> {
-  await authorizedRequest(`/api/fiscal/jobs/${jobId}/result`, token, { method: 'POST', body: result });
+  await authorizedRequest(`/api/fiscal/jobs/${jobId}/result`, token, {
+    method: 'POST',
+    body: result,
+    headers: fiscalDeviceHeaders(),
+  });
 }
 
 export type FiscalJobStatus = 'pending' | 'in_progress' | 'done' | 'error';
