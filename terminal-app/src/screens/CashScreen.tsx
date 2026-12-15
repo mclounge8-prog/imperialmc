@@ -11,10 +11,8 @@ import {
 import { useFocusEffect } from '@react-navigation/native';
 import {
   createCashMovement,
-  fetchAtolSettings,
   fetchCashMovements,
   fetchCurrentShift,
-  type AtolSettings,
   type CashMovement,
   type CashMovementType,
   type Shift,
@@ -22,30 +20,12 @@ import {
 import AmountPromptModal from '../components/AmountPromptModal';
 import { useDevice } from '../context/DeviceContext';
 import { useSession } from '../context/SessionContext';
+import { cashSinceOpen } from '../services/cashCounters';
 import { runPendingFiscalJobs } from '../services/fiscalWorker';
-import { FN_CASH_DRAWER_CAP, readFnCashSum } from '../services/fnCashSum';
-import { runAtolTask, type AtolConnectionSettings } from '../native/atol';
 import { colors } from '../theme/colors';
 
 function formatMoney(value: number): string {
   return `${Math.round(value).toLocaleString('ru-RU')} ₽`;
-}
-
-function connectionOf(settings: AtolSettings): AtolConnectionSettings {
-  return {
-    ipAddress: settings.ipAddress as string,
-    ipPort: settings.ipPort ?? 5555,
-    model: settings.model,
-  };
-}
-
-async function queryFnCashSum(settings: AtolConnectionSettings): Promise<number> {
-  const response = await runAtolTask(settings, { type: 'getShiftTotals' });
-  const sum = readFnCashSum(response);
-  if (sum == null) {
-    throw new Error('Касса не вернула сумму наличных в фискальном накопителе');
-  }
-  return sum;
 }
 
 function formatWhen(value: string): string {
@@ -102,28 +82,7 @@ export default function CashScreen() {
     setBusy(true);
     setPromptType(null);
     try {
-      let posted = amount;
-      let fromFn = false;
-      if (type === 'withdrawal') {
-        const settings = await fetchAtolSettings(venueId, session.token);
-        if (settings.enabled && settings.ipAddress) {
-          const fnCash = await queryFnCashSum(connectionOf(settings));
-          if (fnCash <= 0.009) {
-            throw new Error('В фискальном накопителе нет наличных. Инкассация не отправлена.');
-          }
-          if (fnCash > FN_CASH_DRAWER_CAP) {
-            throw new Error(
-              `Сумма в ФН ${fnCash} ₽ не похожа на ящик. Инкассация остановлена.`
-            );
-          }
-          posted = fnCash;
-          fromFn = true;
-        }
-      }
-      const result = await createCashMovement(venueId, session.token, type, posted, undefined, {
-        fromFn,
-        declaredAmount: fromFn ? amount : undefined,
-      });
+      const result = await createCashMovement(venueId, session.token, type, amount);
       setShift(result.shift);
       runPendingFiscalJobs(venueId, session.token);
       await load();
@@ -176,7 +135,7 @@ export default function CashScreen() {
         <View style={[styles.hero, styles.heroHalf]}>
           <Text style={styles.heroLabel}>С открытия смены</Text>
           <Text style={styles.heroValue}>
-            {formatMoney(shift.cash.cashSales + shift.cash.deposits - shift.cash.withdrawals)}
+            {formatMoney(cashSinceOpen(shift.cash))}
           </Text>
         </View>
       </View>
@@ -241,7 +200,7 @@ export default function CashScreen() {
         subtitle={
           promptType === 'deposit'
             ? 'Сумма уйдёт в учёт смены и напечатается учётным чеком на АТОЛ.'
-            : 'Изымем наличность, которая сейчас в ФН, даже если введённая сумма больше учёта.'
+            : 'Сумма спишется со счётчика «Сейчас в кассе». В фискальный накопитель не уйдёт.'
         }
         confirmLabel={promptType === 'deposit' ? 'Внести' : 'Изымать'}
         initialValue=""

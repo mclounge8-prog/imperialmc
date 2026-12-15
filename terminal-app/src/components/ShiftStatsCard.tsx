@@ -2,6 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { colors } from '../theme/colors';
 import type { Shift } from '../api/client';
+import { cashSinceOpen } from '../services/cashCounters';
 
 function formatMoney(value: number): string {
   return `${Math.round(value).toLocaleString('ru-RU')} ₽`;
@@ -74,7 +75,7 @@ export default function ShiftStatsCard({ shift }: { shift: Shift }) {
             <View style={[styles.cashHero, styles.cashHeroSecond]}>
               <Text style={styles.cashHeroLabel}>С открытия смены</Text>
               <Text style={styles.cashHeroValue}>
-                {formatMoney(cash.cashSales + cash.deposits - cash.withdrawals)}
+                {formatMoney(cashSinceOpen(cash))}
               </Text>
             </View>
             <View style={styles.paymentRow}>
