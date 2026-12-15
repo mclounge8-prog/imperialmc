@@ -252,6 +252,51 @@ apiFiscal.post('/jobs/retry-all', async (c) => {
   return c.json({ ok: true, retried: rowCount || 0 });
 });
 
+// Снять все ошибки фискализации точки. Чеки при этом не перепечатываются.
+apiFiscal.post('/jobs/clear-errors', async (c) => {
+  const venueId = c.req.query('venueId');
+  if (!venueId) {
+    c.status(400);
+    return c.json({ error: 'Не указано заведение' });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      `SELECT id, type, receipt_id
+       FROM fiscal_jobs
+       WHERE venue_id = $1 AND status = 'error'
+       FOR UPDATE`,
+      [venueId]
+    );
+    const receiptIds = rows
+      .filter((job) => job.type === 'receipt' && job.receipt_id)
+      .map((job) => job.receipt_id);
+    if (receiptIds.length) {
+      await client.query(
+        `UPDATE receipts
+         SET fiscal_status = NULL
+         WHERE id = ANY($1::int[]) AND fiscal_status = 'error'`,
+        [receiptIds]
+      );
+    }
+    if (rows.length) {
+      await client.query(
+        `DELETE FROM fiscal_jobs WHERE venue_id = $1 AND status = 'error'`,
+        [venueId]
+      );
+    }
+    await client.query('COMMIT');
+    return c.json({ ok: true, cleared: rows.length });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+});
+
 // Вернуть упавшее / зависшее задание в очередь — терминал подхватит при следующем опросе.
 apiFiscal.post('/jobs/:id/retry', async (c) => {
   const jobId = c.req.param('id');
@@ -363,11 +408,11 @@ apiFiscal.post('/jobs/:id/result', async (c) => {
     await pool.query(
       `UPDATE fiscal_jobs
        SET status = 'pending',
-           attempts = GREATEST(attempts - 1, 0),
+           attempts = CASE WHEN $2::boolean THEN attempts ELSE GREATEST(attempts - 1, 0) END,
            last_error = NULL,
            updated_at = now()
        WHERE id = $1 AND status = 'in_progress'`,
-      [jobId]
+      [jobId, body.keepAttempts === true]
     );
     const deviceToken = c.req.header('x-device-token');
     if (deviceToken) {

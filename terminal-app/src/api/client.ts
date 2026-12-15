@@ -937,6 +937,7 @@ export async function fetchNextFiscalJob(venueId: number, token: string): Promis
 export type FiscalJobResult = {
   success: boolean;
   release?: boolean;
+  keepAttempts?: boolean;
   fiscalDocNumber?: number | null;
   fiscalSign?: string | null;
   fiscalDatetime?: string | null;
@@ -1002,6 +1003,17 @@ export async function retryAllFiscalJobs(
       method: 'POST',
       body: { includeStuck: Boolean(options?.includeStuck) },
     }
+  );
+}
+
+export async function clearFiscalErrors(
+  venueId: number,
+  token: string
+): Promise<{ cleared: number }> {
+  return authorizedRequest<{ ok: boolean; cleared: number }>(
+    `/api/fiscal/jobs/clear-errors?venueId=${venueId}`,
+    token,
+    { method: 'POST', body: {} }
   );
 }
 
