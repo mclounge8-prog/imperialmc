@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -12,6 +13,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import {
   fetchAtolSettings,
   fetchFiscalJobs,
+  clearFiscalErrors,
   deleteFiscalJob,
   retryAllFiscalJobs,
   retryFiscalJob,
@@ -104,6 +106,7 @@ export default function AtolStatusScreen() {
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [draining, setDraining] = useState(false);
   const [retryingAll, setRetryingAll] = useState(false);
+  const [clearingErrors, setClearingErrors] = useState(false);
 
   const load = useCallback(async () => {
     if (!venueId || !session?.token) return;
@@ -194,6 +197,36 @@ export default function AtolStatusScreen() {
     } finally {
       setRetryingAll(false);
     }
+  };
+
+  const onClearErrors = () => {
+    if (!venueId || !session?.token || errorCount === 0) return;
+    Alert.alert(
+      'Очистить ошибки',
+      'Ошибочные задания исчезнут из списка. Чеки заново не напечатаются.',
+      [
+        { text: 'Отмена', style: 'cancel' },
+        {
+          text: 'Очистить',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              setClearingErrors(true);
+              setError(null);
+              try {
+                await clearFiscalErrors(venueId, session.token);
+                clearAlerts('atol');
+                await load();
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              } finally {
+                setClearingErrors(false);
+              }
+            })();
+          },
+        },
+      ]
+    );
   };
 
   const onDrainQueue = async () => {
@@ -328,6 +361,20 @@ export default function AtolStatusScreen() {
         )}
       </Pressable>
 
+      <Pressable
+        style={[styles.dangerButton, errorCount === 0 && styles.buttonDisabled]}
+        disabled={clearingErrors || errorCount === 0}
+        onPress={onClearErrors}
+      >
+        {clearingErrors ? (
+          <ActivityIndicator color={colors.danger} />
+        ) : (
+          <Text style={styles.dangerButtonText}>
+            Очистить все ошибки{errorCount ? ` (${errorCount})` : ''}
+          </Text>
+        )}
+      </Pressable>
+
       <Text style={styles.sectionLabel}>Задания</Text>
       {jobs.length === 0 ? (
         <Text style={styles.empty}>Заданий пока не было</Text>
@@ -443,6 +490,17 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   secondaryButtonText: { color: colors.accent2, fontSize: 14, fontWeight: '700' },
+  dangerButton: {
+    borderWidth: 1,
+    borderColor: 'rgba(225, 76, 76, 0.45)',
+    borderRadius: 12,
+    minHeight: 46,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    backgroundColor: colors.surface,
+  },
+  dangerButtonText: { color: colors.danger, fontSize: 14, fontWeight: '700' },
   buttonDisabled: { opacity: 0.45 },
   empty: { color: colors.textMuted, fontSize: 13, marginLeft: 4 },
   jobRow: { paddingHorizontal: 14, paddingVertical: 12, gap: 4 },

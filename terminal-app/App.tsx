@@ -56,7 +56,7 @@ function RootNavigator() {
 
   // Разбор очереди фискальных заданий (касса АТОЛ) — работает на фоне, пока
   // есть сессия и заведение, независимо от текущего экрана.
-  useFiscalSync(status?.venue?.id ?? null, session?.token ?? null);
+  useFiscalSync(status?.venue?.id ?? null, session?.token ?? null, deviceToken);
 
   if (deviceLoading || hydrating) {
     return (

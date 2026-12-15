@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
-import { fetchAtolSettings, fetchFiscalJobs } from '../api/client';
+import { fetchAtolSettings, fetchFiscalJobs, setFiscalDeviceToken } from '../api/client';
 import { useFiscalAlerts } from '../context/FiscalAlertsContext';
 import { runPendingFiscalJobs } from '../services/fiscalWorker';
 
@@ -12,7 +12,11 @@ const POLL_INTERVAL_MS = 15000;
  * - обновляет счётчик ошибок фискальных заданий;
  * - проверяет связь с сервером (чип «Сервер» в шапке).
  */
-export function useFiscalSync(venueId: number | null | undefined, token: string | null | undefined): void {
+export function useFiscalSync(
+  venueId: number | null | undefined,
+  token: string | null | undefined,
+  deviceToken: string | null | undefined
+): void {
   const {
     setServerErrorCount,
     setAtolEnabled,
@@ -20,6 +24,10 @@ export function useFiscalSync(venueId: number | null | undefined, token: string 
     setServerOnline,
     clearAlerts,
   } = useFiscalAlerts();
+
+  useEffect(() => {
+    setFiscalDeviceToken(deviceToken ?? null);
+  }, [deviceToken]);
 
   useEffect(() => {
     if (!venueId || !token) return undefined;

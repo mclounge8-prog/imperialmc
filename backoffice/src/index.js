@@ -39,6 +39,7 @@ import { sections } from './views/sections.js';
 import { fetchAllVenues } from './utils/venues.js';
 import { readLastSection, readSelectedVenueId, resolveSelectedVenue } from './utils/preferences.js';
 import { startFiscalJobsCleanup } from './services/fiscalCleanup.js';
+import { ensureFiscalHolderSchema } from './services/fiscalHolder.js';
 import { ensureUpdatesDir } from './services/terminalUpdates.js';
 import { ensureTelegramSettingsRow } from './services/telegramNotify.js';
 
@@ -127,6 +128,7 @@ const port = Number(process.env.PORT || 3000);
 
 await ensureKitchenSchema();
 await ensureDrinkTechCards();
+await ensureFiscalHolderSchema();
 
 serve({ fetch: app.fetch, port }, async (info) => {
   console.log(`Бэкофис запущен: http://localhost:${info.port}`);

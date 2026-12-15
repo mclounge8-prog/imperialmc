@@ -8,11 +8,13 @@
 import { Hono } from 'hono';
 import { pool } from '../db.js';
 import { requireStaffToken } from '../middleware/apiAuth.js';
+import { findDeviceByToken } from '../middleware/deviceAuth.js';
 import {
   cancelIfSuperseded,
   cancelSupersededShiftJobs,
   reclaimStuckInProgress,
 } from '../services/fiscalJobGuards.js';
+import { claimFiscalHolder, ensureFiscalHolderSchema, releaseFiscalHolder } from '../services/fiscalHolder.js';
 
 const apiFiscal = new Hono();
 apiFiscal.use('*', requireStaffToken);
@@ -57,9 +59,38 @@ apiFiscal.get('/jobs/next', async (c) => {
     return c.json({ error: 'Не указано заведение' });
   }
 
+  await ensureFiscalHolderSchema();
+
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+
+    // Планшет с токеном устройства печатает, только если именно он держит кассу.
+    // Без токена (старое приложение) очередь работает как раньше.
+    const deviceToken = c.req.header('x-device-token');
+    if (deviceToken) {
+      const device = await findDeviceByToken(deviceToken);
+      const canHold =
+        device &&
+        device.is_active &&
+        device.kind !== 'kiosk' &&
+        Number(device.venue_id) === Number(venueId);
+      const holds = canHold && (await claimFiscalHolder(client, Number(venueId), device.id));
+      if (!holds) {
+        await client.query('COMMIT');
+        return c.json({ job: null });
+      }
+    } else {
+      const { rows: held } = await client.query(
+        `SELECT 1 FROM venue_fiscal_holders WHERE venue_id = $1 AND held_until >= now()`,
+        [venueId]
+      );
+      if (held.length) {
+        await client.query('COMMIT');
+        return c.json({ job: null });
+      }
+    }
+
     await reclaimStuckInProgress(client, Number(venueId));
 
     let job = null;
@@ -221,6 +252,51 @@ apiFiscal.post('/jobs/retry-all', async (c) => {
   return c.json({ ok: true, retried: rowCount || 0 });
 });
 
+// Снять все ошибки фискализации точки. Чеки при этом не перепечатываются.
+apiFiscal.post('/jobs/clear-errors', async (c) => {
+  const venueId = c.req.query('venueId');
+  if (!venueId) {
+    c.status(400);
+    return c.json({ error: 'Не указано заведение' });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      `SELECT id, type, receipt_id
+       FROM fiscal_jobs
+       WHERE venue_id = $1 AND status = 'error'
+       FOR UPDATE`,
+      [venueId]
+    );
+    const receiptIds = rows
+      .filter((job) => job.type === 'receipt' && job.receipt_id)
+      .map((job) => job.receipt_id);
+    if (receiptIds.length) {
+      await client.query(
+        `UPDATE receipts
+         SET fiscal_status = NULL
+         WHERE id = ANY($1::int[]) AND fiscal_status = 'error'`,
+        [receiptIds]
+      );
+    }
+    if (rows.length) {
+      await client.query(
+        `DELETE FROM fiscal_jobs WHERE venue_id = $1 AND status = 'error'`,
+        [venueId]
+      );
+    }
+    await client.query('COMMIT');
+    return c.json({ ok: true, cleared: rows.length });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+});
+
 // Вернуть упавшее / зависшее задание в очередь — терминал подхватит при следующем опросе.
 apiFiscal.post('/jobs/:id/retry', async (c) => {
   const jobId = c.req.param('id');
@@ -326,6 +402,26 @@ apiFiscal.post('/jobs/:id/result', async (c) => {
   if (!job) {
     c.status(404);
     return c.json({ error: 'Задание не найдено' });
+  }
+
+  if (body.release === true) {
+    await pool.query(
+      `UPDATE fiscal_jobs
+       SET status = 'pending',
+           attempts = CASE WHEN $2::boolean THEN attempts ELSE GREATEST(attempts - 1, 0) END,
+           last_error = NULL,
+           updated_at = now()
+       WHERE id = $1 AND status = 'in_progress'`,
+      [jobId, body.keepAttempts === true]
+    );
+    const deviceToken = c.req.header('x-device-token');
+    if (deviceToken) {
+      const device = await findDeviceByToken(deviceToken);
+      if (device && Number(device.venue_id) === Number(job.venue_id)) {
+        await releaseFiscalHolder(job.venue_id, device.id);
+      }
+    }
+    return c.json({ ok: true, released: true });
   }
 
   if (body.success) {
